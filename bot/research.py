@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import weakref
 
 from forecasting_tools import AskNewsSearcher, GeneralLlm, MetaculusQuestion
 
@@ -13,12 +15,37 @@ from bot.prompts import build_web_research_prompt
 
 logger = logging.getLogger(__name__)
 
+# Free AskNews tier allows 1 request per 10 seconds. Serialize AskNews calls
+# across concurrent questions and enforce spacing between consecutive searches.
+_ASKNEWS_COOLDOWN_SECONDS = 10.5
+_ASKNEWS_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+_LAST_ASKNEWS_FINISH: float = 0.0
+
+
+def _get_asknews_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _ASKNEWS_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ASKNEWS_LOCKS[loop] = lock
+    return lock
+
 
 async def _fetch_asknews(question: MetaculusQuestion) -> str:
+    global _LAST_ASKNEWS_FINISH
     try:
-        searcher = AskNewsSearcher()
-        result = await searcher.get_formatted_news_async(question.question_text)
-        return result.strip() if result else ""
+        async with _get_asknews_lock():
+            elapsed = time.monotonic() - _LAST_ASKNEWS_FINISH
+            if _LAST_ASKNEWS_FINISH > 0.0 and elapsed < _ASKNEWS_COOLDOWN_SECONDS:
+                await asyncio.sleep(_ASKNEWS_COOLDOWN_SECONDS - elapsed)
+            try:
+                searcher = AskNewsSearcher()
+                result = await searcher.get_formatted_news_async(question.question_text)
+                return result.strip() if result else ""
+            finally:
+                _LAST_ASKNEWS_FINISH = time.monotonic()
     except Exception as exc:
         logger.warning("AskNews research failed for %s: %s", question.page_url, exc)
         return ""

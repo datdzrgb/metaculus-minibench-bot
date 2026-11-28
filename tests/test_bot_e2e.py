@@ -81,3 +81,33 @@ async def test_ensemble_survives_single_model_failure() -> None:
     assert len(reports) == 1
     assert isinstance(reports[0], BinaryReport)
     assert 0.01 <= reports[0].prediction <= 0.99
+
+
+@pytest.mark.asyncio
+async def test_asknews_calls_are_serialized(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import bot.research as research_mod
+
+    active = 0
+    max_active = 0
+
+    class FakeAskNewsSearcher:
+        async def get_formatted_news_async(self, query: str) -> str:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.02)
+            active -= 1
+            return f"news for {query}"
+
+    monkeypatch.setattr(research_mod, "AskNewsSearcher", FakeAskNewsSearcher)
+    monkeypatch.setattr(research_mod, "_ASKNEWS_COOLDOWN_SECONDS", 0.0)
+    monkeypatch.setattr(research_mod, "_LAST_ASKNEWS_FINISH", 0.0)
+
+    questions = build_sample_questions()[:2]
+    results = await asyncio.gather(
+        research_mod._fetch_asknews(questions[0]),
+        research_mod._fetch_asknews(questions[1]),
+    )
+    assert max_active == 1
+    assert all(r.startswith("news for ") for r in results)
