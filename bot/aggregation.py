@@ -14,6 +14,7 @@ from forecasting_tools import (
     PredictedOption,
     PredictedOptionList,
 )
+from forecasting_tools.data_models.numeric_report import NumericDefaults
 from scipy.interpolate import PchipInterpolator
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,35 @@ def _enforce_metaculus_cdf_constraints(
     if not open_upper:
         y[-1] = 1.0
 
+    # Enforce Metaculus's maximum per-bin PMF cap while preserving total CDF span
+    # and the minimum step so narrow distributions never trigger validation errors.
+    if n >= 2:
+        max_step = float(
+            NumericDefaults.get_max_pmf_value(n, include_wiggle_room=True)
+        )
+        pmf = np.diff(y)
+        if np.any(pmf > max_step):
+            total_span = float(y[-1] - y[0])
+            # Project pmf onto [step, max_step] with exact sum == total_span.
+            for _ in range(20):
+                excess = float(np.sum(np.maximum(pmf - max_step, 0.0)))
+                if excess <= 1e-12:
+                    break
+                pmf = np.minimum(pmf, max_step)
+                headroom = np.maximum(max_step - pmf, 0.0)
+                headroom_sum = float(np.sum(headroom))
+                if headroom_sum <= 1e-12:
+                    break
+                pmf += excess * (headroom / headroom_sum)
+            pmf = np.maximum(pmf, step)
+            pmf = pmf * (total_span / float(np.sum(pmf)))
+            y = np.concatenate([[y[0]], y[0] + np.cumsum(pmf)])
+            y[-1] = y[0] + total_span
+            if not open_lower:
+                y[0] = 0.0
+            if not open_upper:
+                y[-1] = 1.0
+
     return y
 
 
@@ -294,25 +324,22 @@ def aggregate_numeric(
         open_upper=question.open_upper_bound,
     )
 
-    # Sample clean declared percentiles from the aggregated PCHIP CDF so
-    # NumericDistribution.from_question produces a consistent, valid CDF.
-    sample_indices = np.unique(
-        np.linspace(0, len(grid) - 1, min(21, len(grid)), dtype=int)
-    )
-    # Exclude exact 0.0 / 1.0 endpoints if closed bounds (from_question adds them)
+    # Preserve the full aggregated grid resolution so narrow distributions
+    # concentrated between coarse sample points do not lose probability mass.
+    # Exclude exact 0.0 / 1.0 endpoints on closed bounds (from_question adds them)
     # and ensure strictly increasing percentile and value.
     sampled_percentiles: list[Percentile] = []
-    for idx in sample_indices:
-        p_val = float(valid_cdf[idx])
-        x_val = float(grid[idx])
-        if p_val <= 0.0 or p_val >= 1.0:
+    for x_val, p_val in zip(grid, valid_cdf, strict=True):
+        x_f = float(x_val)
+        p_f = float(p_val)
+        if p_f <= 0.0 or p_f >= 1.0:
             continue
         if sampled_percentiles:
-            if p_val <= sampled_percentiles[-1].percentile:
+            if p_f <= sampled_percentiles[-1].percentile:
                 continue
-            if x_val <= sampled_percentiles[-1].value:
+            if x_f <= sampled_percentiles[-1].value:
                 continue
-        sampled_percentiles.append(Percentile(value=x_val, percentile=p_val))
+        sampled_percentiles.append(Percentile(value=x_f, percentile=p_f))
 
     if len(sampled_percentiles) < 2:
         # Fallback to interior points if distribution was ultra-narrow.

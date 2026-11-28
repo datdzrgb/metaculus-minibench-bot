@@ -220,3 +220,31 @@ def test_build_pchip_handles_duplicate_closed_bound_percentiles() -> None:
     assert np.all(np.diff(ys) > 0)
     assert ys[0] == pytest.approx(0.0)
     assert ys[-1] == pytest.approx(1.0)
+
+
+def test_aggregate_numeric_preserves_narrow_distribution_mass() -> None:
+    q = NumericQuestion(
+        question_text="Test narrow numeric distribution",
+        page_url="https://example.com/q6",
+        api_json={},
+        lower_bound=0.0,
+        upper_bound=100.0,
+        open_lower_bound=True,
+        open_upper_bound=True,
+        cdf_size=201,
+    )
+    narrow_dist = NumericDistribution.from_question(
+        [
+            Percentile(percentile=0.10, value=41.5),
+            Percentile(percentile=0.50, value=42.5),
+            Percentile(percentile=0.90, value=43.5),
+        ],
+        q,
+        standardize_cdf=True,
+    )
+    agg = aggregate_numeric([narrow_dist, narrow_dist, narrow_dist], q)
+    _check_cdf_valid(agg, open_lower=True, open_upper=True, expected_len=201)
+    cdf = agg.get_cdf()
+    # Grid index 83 is x=41.5, index 87 is x=43.5 (4 bins; Metaculus max PMF/bin ~0.18 => ~0.67 vs ~0.32 if downsampled)
+    mass_in_interval = cdf[87].percentile - cdf[83].percentile
+    assert mass_in_interval > 0.60, f"Narrow mass was smeared: {mass_in_interval}"
