@@ -251,6 +251,7 @@ def test_default_config_uses_free_models_and_free_news(
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test-key")
 
     cfg = detect_default_config()
     assert all(m.endswith(":free") or m.endswith("/free") for m in cfg.ensemble_models)

@@ -131,11 +131,11 @@ def detect_default_config() -> BotConfig:
         research_model: str | None = (
             None if env_researcher.lower() == "none" else env_researcher
         )
-    elif has_perplexity:
+    elif use_paid_models and has_perplexity:
         research_model = "perplexity/sonar-pro"
-    elif has_openrouter and use_paid_models:
+    elif use_paid_models and has_openrouter:
         research_model = PAID_OPENROUTER_RESEARCHER
-    elif has_openai:
+    elif use_paid_models and has_openai:
         research_model = "openai/gpt-4o-mini-search-preview"
     else:
         research_model = None
