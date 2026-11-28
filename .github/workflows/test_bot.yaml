@@ -32,3 +32,7 @@ jobs:
           PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
           ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          FORECAST_MODELS: ${{ vars.FORECAST_MODELS }}
+          PARSER_MODEL: ${{ vars.PARSER_MODEL }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          USE_PAID_MODELS: ${{ vars.USE_PAID_MODELS }}

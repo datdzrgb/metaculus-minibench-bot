@@ -38,3 +38,4 @@ jobs:
           FORECAST_MODELS: ${{ vars.FORECAST_MODELS }}
           PARSER_MODEL: ${{ vars.PARSER_MODEL }}
           RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          USE_PAID_MODELS: ${{ vars.USE_PAID_MODELS }}
