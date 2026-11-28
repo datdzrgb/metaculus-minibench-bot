@@ -540,7 +540,16 @@ class MiniBenchEnsembleBot(ForecastBot):
                 if isinstance(previous_forecast, BinaryPrediction):
                     reused_value = float(previous_forecast.prediction_in_decimal)
                 elif isinstance(previous_forecast, NumericDistribution):
-                    reused_value = previous_forecast
+                    if (
+                        isinstance(question, (NumericQuestion, DateQuestion))
+                        and question.cdf_size is not None
+                        and previous_forecast.cdf_size != question.cdf_size
+                    ):
+                        reused_value = previous_forecast.model_copy(
+                            update={"cdf_size": question.cdf_size}
+                        )
+                    else:
+                        reused_value = previous_forecast
                 elif isinstance(previous_forecast, PredictedOptionList):
                     reused_value = previous_forecast
 
