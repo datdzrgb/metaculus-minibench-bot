@@ -167,3 +167,64 @@ async def test_partial_conditional_question_not_skipped_on_rerun() -> None:
     )
     assert len(reports) == 1
     assert reports[0].question.page_url == "https://example.com/cond-partial"
+
+
+@pytest.mark.asyncio
+async def test_reused_conditional_parent_exports_reports_cleanly(tmp_path) -> None:
+    from datetime import datetime, timezone
+    from forecasting_tools import BinaryQuestion, ConditionalQuestion
+    from forecasting_tools.data_models.questions import BinaryTimestampedPrediction
+
+    parent_q = BinaryQuestion(
+        question_text="Parent event",
+        page_url="https://example.com/parent",
+        api_json={},
+        already_forecasted=True,
+        previous_forecasts=[
+            BinaryTimestampedPrediction(
+                prediction_in_decimal=0.65,
+                timestamp=datetime.now(timezone.utc),
+                timestamp_end=None,
+            )
+        ],
+    )
+    child_q = BinaryQuestion(
+        question_text="Child event",
+        page_url="https://example.com/child",
+        api_json={},
+    )
+    cond_q = ConditionalQuestion(
+        question_text="Conditional with reaffirmed parent",
+        page_url="https://example.com/cond-export",
+        api_json={},
+        parent=parent_q,
+        child=child_q,
+        question_yes=BinaryQuestion(
+            question_text="Child if yes",
+            page_url="https://example.com/yes",
+            api_json={},
+        ),
+        question_no=BinaryQuestion(
+            question_text="Child if no",
+            page_url="https://example.com/no",
+            api_json={},
+        ),
+    )
+
+    config = BotConfig(
+        ensemble_models=("mock/model-a",),
+        parser_model="mock/parser",
+        research_model=None,
+        use_asknews=False,
+        use_web_research=False,
+    )
+    bot = MiniBenchEnsembleBot(
+        config=config,
+        mock_mode=True,
+        publish_reports_to_metaculus=False,
+        folder_to_save_reports_to=str(tmp_path),
+    )
+    reports = await bot.forecast_questions([cond_q], return_exceptions=False)
+    assert len(reports) == 1
+    saved_files = list(tmp_path.glob("*.json"))
+    assert len(saved_files) == 1

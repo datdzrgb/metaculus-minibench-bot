@@ -536,14 +536,38 @@ class MiniBenchEnsembleBot(ForecastBot):
                 previous_forecast.timestamp_end is None
                 or previous_forecast.timestamp_end > now_utc
             ):
-                pretty_val = DataOrganizer.get_readable_prediction(previous_forecast)  # type: ignore[arg-type]
-                return (
-                    ReasonedPrediction(
-                        prediction_value=PredictionAffirmed(),
-                        reasoning=f"Reaffirmed existing forecast at {pretty_val}.",
-                    ),
-                    research,
-                )
+                reused_value: PredictionTypes | None = None
+                if isinstance(previous_forecast, BinaryPrediction):
+                    reused_value = float(previous_forecast.prediction_in_decimal)
+                elif isinstance(previous_forecast, NumericDistribution) and isinstance(
+                    question, (NumericQuestion, DateQuestion)
+                ):
+                    reused_value = NumericDistribution.from_question(
+                        previous_forecast.declared_percentiles,
+                        question,
+                        standardize_cdf=True,
+                    )
+                elif isinstance(previous_forecast, PredictedOptionList):
+                    reused_value = previous_forecast
+
+                if reused_value is not None:
+                    pretty_val = DataOrganizer.get_readable_prediction(reused_value)
+                    appended = clean_indents(
+                        f"""
+                        {research}
+                        ---
+                        ## {question_type.title()} Question Context
+                        Previous forecast for {question_type}: {pretty_val}
+                        (Do NOT re-forecast the {question_type} question; use this only as context.)
+                        """
+                    )
+                    return (
+                        ReasonedPrediction(
+                            prediction_value=reused_value,
+                            reasoning=f"Reused existing forecast at {pretty_val}.",
+                        ),
+                        appended,
+                    )
         info = await self._make_prediction(question, research)
         appended = clean_indents(
             f"""
