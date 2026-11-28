@@ -57,8 +57,43 @@ def test_aggregate_multiple_choice_renormalizes_and_floors() -> None:
     agg = aggregate_multiple_choice(preds, options, floor=0.005)
     probs = {o.option_name: o.probability for o in agg.predicted_options}
     assert sum(probs.values()) == pytest.approx(1.0, abs=1e-9)
-    assert probs["C"] >= 0.0049  # Floored away from zero
+    assert probs["C"] >= 0.005 - 1e-12  # Strictly respects floor
     assert probs["A"] > probs["B"] > probs["C"]
+
+
+def test_aggregate_multiple_choice_floor_preserved_when_medians_exceed_one() -> None:
+    options = ["A", "B", "C", "D"]
+    # Each member sums to 1.0, yet medians are [0.50, 0.50, 0.50, 0.0] -> floored sum 1.505 > 1.0
+    preds = [
+        PredictedOptionList(
+            predicted_options=[
+                PredictedOption(option_name="A", probability=0.50),
+                PredictedOption(option_name="B", probability=0.50),
+                PredictedOption(option_name="C", probability=0.00),
+                PredictedOption(option_name="D", probability=0.00),
+            ]
+        ),
+        PredictedOptionList(
+            predicted_options=[
+                PredictedOption(option_name="A", probability=0.50),
+                PredictedOption(option_name="B", probability=0.00),
+                PredictedOption(option_name="C", probability=0.50),
+                PredictedOption(option_name="D", probability=0.00),
+            ]
+        ),
+        PredictedOptionList(
+            predicted_options=[
+                PredictedOption(option_name="A", probability=0.00),
+                PredictedOption(option_name="B", probability=0.50),
+                PredictedOption(option_name="C", probability=0.50),
+                PredictedOption(option_name="D", probability=0.00),
+            ]
+        ),
+    ]
+    agg = aggregate_multiple_choice(preds, options, floor=0.005)
+    probs = {o.option_name: o.probability for o in agg.predicted_options}
+    assert sum(probs.values()) == pytest.approx(1.0, abs=1e-9)
+    assert all(p >= 0.005 - 1e-12 for p in probs.values())
 
 
 def _check_cdf_valid(

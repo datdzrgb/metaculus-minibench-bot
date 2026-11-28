@@ -69,8 +69,17 @@ def aggregate_multiple_choice(
                 vals.append(float(matched))
         raw_medians.append(float(np.median(vals)) if vals else 1.0 / len(options))
 
-    floored = np.maximum(np.array(raw_medians, dtype=float), safe_floor)
-    normalized = floored / float(np.sum(floored))
+    # Project onto {p >= safe_floor, sum(p) == 1} by keeping safe_floor fixed
+    # and distributing the remaining (1 - n * safe_floor) mass proportionally
+    # to the excess above safe_floor so no floored option can fall below safe_floor.
+    n = len(options)
+    remaining_mass = 1.0 - n * safe_floor
+    excess = np.maximum(np.array(raw_medians, dtype=float) - safe_floor, 0.0)
+    excess_sum = float(np.sum(excess))
+    if excess_sum > 0.0:
+        normalized = safe_floor + remaining_mass * (excess / excess_sum)
+    else:
+        normalized = np.full(n, 1.0 / n, dtype=float)
 
     # Re-enforce exact sum = 1.0 cleanly without violating floor.
     probs = [float(p) for p in normalized]
