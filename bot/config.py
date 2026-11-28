@@ -10,11 +10,11 @@ from bot.helpers import is_real_env
 # Zero-cost default ensemble over OpenRouter (:free tier) so the bot runs at $0
 # while Metaculus Fall 2026 free LLM credit applications are closed.
 DEFAULT_OPENROUTER_FREE_ENSEMBLE: tuple[str, ...] = (
-    "openrouter/deepseek/deepseek-r1:free",
-    "openrouter/meta-llama/llama-3.3-70b-instruct:free",
-    "openrouter/google/gemma-3-27b-it:free",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "openrouter/google/gemma-4-31b-it:free",
+    "openrouter/openrouter/free",
 )
-DEFAULT_OPENROUTER_FREE_PARSER = "openrouter/meta-llama/llama-3.3-70b-instruct:free"
+DEFAULT_OPENROUTER_FREE_PARSER = "openrouter/google/gemma-4-26b-a4b-it:free"
 
 # Frontier paid ensemble over OpenRouter (enable via USE_PAID_MODELS=1 or
 # FORECAST_MODELS once Metaculus Spring 2027 OpenRouter credits are granted).
