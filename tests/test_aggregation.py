@@ -283,3 +283,35 @@ def test_aggregate_numeric_preserves_narrow_distribution_mass() -> None:
     # Grid index 83 is x=41.5, index 87 is x=43.5 (4 bins; Metaculus max PMF/bin ~0.18 => ~0.67 vs ~0.32 if downsampled)
     mass_in_interval = cdf[87].percentile - cdf[83].percentile
     assert mass_in_interval > 0.60, f"Narrow mass was smeared: {mass_in_interval}"
+
+
+def test_build_pchip_preserves_mass_when_all_percentiles_at_closed_bound() -> None:
+    q = NumericQuestion(
+        question_text="All percentiles at closed bound",
+        page_url="https://example.com/q7",
+        api_json={},
+        lower_bound=0.0,
+        upper_bound=100.0,
+        open_lower_bound=False,
+        open_upper_bound=False,
+        cdf_size=51,
+    )
+    upper_cdf = build_pchip_cdf_percentiles(
+        [
+            Percentile(percentile=0.10, value=100.0),
+            Percentile(percentile=0.50, value=100.0),
+            Percentile(percentile=0.90, value=100.0),
+        ],
+        q,
+    )
+    # Median must stay near upper bound, not collapse to midpoint (50.0)
+    assert upper_cdf[25].percentile < 0.25
+    lower_cdf = build_pchip_cdf_percentiles(
+        [
+            Percentile(percentile=0.10, value=0.0),
+            Percentile(percentile=0.50, value=0.0),
+            Percentile(percentile=0.90, value=0.0),
+        ],
+        q,
+    )
+    assert lower_cdf[25].percentile > 0.75

@@ -226,12 +226,16 @@ def build_pchip_cdf_percentiles(
     eps = span * 1e-7
 
     raw_pairs: list[tuple[float, float]] = []
+    lower_bound_ys: list[float] = []
+    upper_bound_ys: list[float] = []
     for p in sorted_p:
         x = float(p.value)
         y = float(p.percentile)
         if not question.open_lower_bound and x <= lower:
+            lower_bound_ys.append(y)
             continue
         if not question.open_upper_bound and x >= upper:
+            upper_bound_ys.append(y)
             continue
         raw_pairs.append((x, y))
 
@@ -254,8 +258,24 @@ def build_pchip_cdf_percentiles(
         dedup_x = [float(v) for v in np.linspace(min_x, max_x, len(dedup_x))]
 
     if not dedup_x:
-        dedup_x = [0.5 * (lower + upper)]
-        dedup_y = [0.5]
+        # All declared percentiles landed on closed bound(s); preserve mass near
+        # the targeted bound(s) rather than centering at the midpoint.
+        near_lower = float(grid[1]) if len(grid) > 2 else lower + span * 0.01
+        near_upper = float(grid[-2]) if len(grid) > 2 else upper - span * 0.01
+        if lower_bound_ys and not upper_bound_ys:
+            dedup_x = [near_lower]
+            dedup_y = [float(np.clip(max(lower_bound_ys), 0.5, 0.99))]
+        elif upper_bound_ys and not lower_bound_ys:
+            dedup_x = [near_upper]
+            dedup_y = [float(np.clip(min(upper_bound_ys), 0.01, 0.5))]
+        elif lower_bound_ys and upper_bound_ys and near_lower < near_upper:
+            low_y = float(np.clip(max(lower_bound_ys), 0.05, 0.90))
+            high_y = float(np.clip(min(upper_bound_ys), low_y + 0.05, 0.95))
+            dedup_x = [near_lower, near_upper]
+            dedup_y = [low_y, high_y]
+        else:
+            dedup_x = [0.5 * (lower + upper)]
+            dedup_y = [0.5]
 
     # Add anchor points outside/at bounds so PCHIP behaves smoothly at the tails.
     if not question.open_lower_bound:
