@@ -19,11 +19,32 @@ from bot.helpers import (
 load_dotenv()
 silence_noisy_dependencies()
 
-from forecasting_tools import MetaculusClient  # noqa: E402
+from forecasting_tools import ApiFilter, MetaculusClient  # noqa: E402
 
 from bot.config import detect_default_config  # noqa: E402
 from bot.forecaster import MiniBenchEnsembleBot  # noqa: E402
 from bot.local_test import build_sample_questions  # noqa: E402
+
+_MAX_TOURNAMENT_QUESTIONS = 1000
+
+
+async def _forecast_all_open_in_tournament(
+    bot: MiniBenchEnsembleBot,
+    client: MetaculusClient,
+    tournament_id: int | str,
+) -> list:
+    """Paginate through every open question in a tournament (beyond the 100-post first page)."""
+    api_filter = ApiFilter(
+        allowed_tournaments=[tournament_id],
+        allowed_statuses=["open"],
+        group_question_mode="unpack_subquestions",
+    )
+    questions = await client.get_questions_matching_filter(
+        api_filter,
+        num_questions=_MAX_TOURNAMENT_QUESTIONS,
+        error_if_question_target_missed=False,
+    )
+    return list(await bot.forecast_questions(questions, return_exceptions=True))
 
 RunMode = Literal[
     "tournament",
@@ -122,28 +143,28 @@ async def run_bot(
     else:
         client = MetaculusClient()
         if mode == "tournament":
-            seasonal = await bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
+            seasonal = await _forecast_all_open_in_tournament(
+                bot, client, client.CURRENT_AI_COMPETITION_ID
             )
-            minibench = await bot.forecast_on_tournament(
-                client.CURRENT_MINIBENCH_ID, return_exceptions=True
+            minibench = await _forecast_all_open_in_tournament(
+                bot, client, client.CURRENT_MINIBENCH_ID
             )
             reports = list(seasonal) + list(minibench)
         elif mode == "minibench":
-            reports = await bot.forecast_on_tournament(
-                client.CURRENT_MINIBENCH_ID, return_exceptions=True
+            reports = await _forecast_all_open_in_tournament(
+                bot, client, client.CURRENT_MINIBENCH_ID
             )
         elif mode == "fall":
-            reports = await bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
+            reports = await _forecast_all_open_in_tournament(
+                bot, client, client.CURRENT_AI_COMPETITION_ID
             )
         elif mode == "metaculus_cup":
-            reports = await bot.forecast_on_tournament(
-                client.CURRENT_METACULUS_CUP_ID, return_exceptions=True
+            reports = await _forecast_all_open_in_tournament(
+                bot, client, client.CURRENT_METACULUS_CUP_ID
             )
         elif mode == "test_questions":
-            reports = await bot.forecast_on_tournament(
-                "bot-testing-area", return_exceptions=True
+            reports = await _forecast_all_open_in_tournament(
+                bot, client, "bot-testing-area"
             )
         else:
             raise ValueError(f"Unsupported mode: {mode}")
