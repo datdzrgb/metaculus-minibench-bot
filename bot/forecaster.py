@@ -6,7 +6,7 @@ import asyncio
 import contextvars
 import logging
 from datetime import datetime, timezone
-from typing import Any, Coroutine, cast
+from typing import Any, Coroutine, Sequence, cast
 
 import numpy as np
 from forecasting_tools import (
@@ -126,6 +126,47 @@ class MiniBenchEnsembleBot(ForecastBot):
             llms=llms,
             **kwargs,
         )
+
+    @staticmethod
+    def _is_question_fully_forecasted(question: MetaculusQuestion) -> bool:
+        """
+        Return True only when all required branches of a question are already forecast.
+        For ConditionalQuestion, forecasting-tools marks already_forecasted=True if
+        either yes OR no has a forecast; require both branches before skipping.
+        """
+        if isinstance(question, ConditionalQuestion):
+            return bool(
+                question.question_yes.already_forecasted
+                and question.question_no.already_forecasted
+            )
+        return bool(question.already_forecasted)
+
+    async def forecast_questions(
+        self,
+        questions: Sequence[MetaculusQuestion],
+        return_exceptions: bool = False,
+    ) -> list[Any]:
+        if not self.skip_previously_forecasted_questions:
+            return await super().forecast_questions(
+                questions, return_exceptions=return_exceptions
+            )
+
+        filtered = [
+            q for q in questions if not self._is_question_fully_forecasted(q)
+        ]
+        if len(filtered) != len(questions):
+            logger.info(
+                "Skipping %d previously forecasted questions",
+                len(questions) - len(filtered),
+            )
+
+        self.skip_previously_forecasted_questions = False
+        try:
+            return await super().forecast_questions(
+                filtered, return_exceptions=return_exceptions
+            )
+        finally:
+            self.skip_previously_forecasted_questions = True
 
     def _active_model_name(self) -> str:
         return _CURRENT_ENSEMBLE_MODEL.get() or self.bot_config.ensemble_models[0]

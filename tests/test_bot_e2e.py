@@ -111,3 +111,59 @@ async def test_asknews_calls_are_serialized(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert max_active == 1
     assert all(r.startswith("news for ") for r in results)
+
+
+@pytest.mark.asyncio
+async def test_partial_conditional_question_not_skipped_on_rerun() -> None:
+    from forecasting_tools import BinaryQuestion, ConditionalQuestion
+
+    def _make_bin(url: str, already: bool) -> BinaryQuestion:
+        return BinaryQuestion(
+            question_text=f"Q {url}",
+            page_url=url,
+            api_json={},
+            already_forecasted=already,
+        )
+
+    partial_cond = ConditionalQuestion(
+        question_text="Partial conditional",
+        page_url="https://example.com/cond-partial",
+        api_json={},
+        already_forecasted=True,  # mimics forecasting-tools OR behavior
+        parent=_make_bin("https://example.com/p", False),
+        child=_make_bin("https://example.com/c", False),
+        question_yes=_make_bin("https://example.com/y", True),
+        question_no=_make_bin("https://example.com/n", False),
+    )
+    complete_cond = ConditionalQuestion(
+        question_text="Complete conditional",
+        page_url="https://example.com/cond-complete",
+        api_json={},
+        already_forecasted=True,
+        parent=_make_bin("https://example.com/p2", True),
+        child=_make_bin("https://example.com/c2", True),
+        question_yes=_make_bin("https://example.com/y2", True),
+        question_no=_make_bin("https://example.com/n2", True),
+    )
+
+    assert MiniBenchEnsembleBot._is_question_fully_forecasted(partial_cond) is False
+    assert MiniBenchEnsembleBot._is_question_fully_forecasted(complete_cond) is True
+
+    config = BotConfig(
+        ensemble_models=("mock/model-a",),
+        parser_model="mock/parser",
+        research_model=None,
+        use_asknews=False,
+        use_web_research=False,
+    )
+    bot = MiniBenchEnsembleBot(
+        config=config,
+        mock_mode=True,
+        publish_reports_to_metaculus=False,
+        skip_previously_forecasted_questions=True,
+    )
+    reports = await bot.forecast_questions(
+        [partial_cond, complete_cond], return_exceptions=False
+    )
+    assert len(reports) == 1
+    assert reports[0].question.page_url == "https://example.com/cond-partial"
