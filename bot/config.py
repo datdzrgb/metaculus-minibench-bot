@@ -7,16 +7,28 @@ from dataclasses import dataclass, field
 
 from bot.helpers import is_real_env
 
-# Default diverse frontier ensemble over OpenRouter.
-# All three providers (Anthropic, OpenAI, Google) are covered by Metaculus's
-# donated OpenRouter credits for FutureEval & MiniBench.
-DEFAULT_OPENROUTER_ENSEMBLE: tuple[str, ...] = (
+# Zero-cost default ensemble over OpenRouter (:free tier) so the bot runs at $0
+# while Metaculus Fall 2026 free LLM credit applications are closed.
+DEFAULT_OPENROUTER_FREE_ENSEMBLE: tuple[str, ...] = (
+    "openrouter/deepseek/deepseek-r1:free",
+    "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+    "openrouter/google/gemma-3-27b-it:free",
+)
+DEFAULT_OPENROUTER_FREE_PARSER = "openrouter/meta-llama/llama-3.3-70b-instruct:free"
+
+# Frontier paid ensemble over OpenRouter (enable via USE_PAID_MODELS=1 or
+# FORECAST_MODELS once Metaculus Spring 2027 OpenRouter credits are granted).
+PAID_OPENROUTER_ENSEMBLE: tuple[str, ...] = (
     "openrouter/anthropic/claude-opus-5.5",
     "openrouter/openai/gpt-6-sol",
     "openrouter/google/gemini-2.5-pro",
 )
-DEFAULT_OPENROUTER_PARSER = "openrouter/anthropic/claude-haiku-5.5"
-DEFAULT_OPENROUTER_RESEARCHER = "openrouter/perplexity/sonar-pro"
+PAID_OPENROUTER_PARSER = "openrouter/anthropic/claude-haiku-5.5"
+PAID_OPENROUTER_RESEARCHER = "openrouter/perplexity/sonar-pro"
+
+DEFAULT_OPENROUTER_ENSEMBLE = DEFAULT_OPENROUTER_FREE_ENSEMBLE
+DEFAULT_OPENROUTER_PARSER = DEFAULT_OPENROUTER_FREE_PARSER
+DEFAULT_OPENROUTER_RESEARCHER: str | None = None
 
 
 @dataclass(frozen=True)
@@ -26,8 +38,9 @@ class BotConfig:
     ensemble_models: tuple[str, ...] = DEFAULT_OPENROUTER_ENSEMBLE
     parser_model: str = DEFAULT_OPENROUTER_PARSER
     research_model: str | None = DEFAULT_OPENROUTER_RESEARCHER
-    use_asknews: bool = True
-    use_web_research: bool = True
+    use_asknews: bool = False
+    use_free_news: bool = True
+    use_web_research: bool = False
     temperature: float = 0.25
     timeout_seconds: int = 90
     allowed_tries: int = 3
@@ -39,6 +52,8 @@ class BotConfig:
 
     def active_research_sources(self) -> list[str]:
         sources: list[str] = []
+        if self.use_free_news:
+            sources.append("google_news_rss")
         has_asknews = (
             (is_real_env("ASKNEWS_CLIENT_ID") and is_real_env("ASKNEWS_SECRET"))
             or is_real_env("ASKNEWS_API_KEY")
@@ -62,12 +77,21 @@ def detect_default_config() -> BotConfig:
         (is_real_env("ASKNEWS_CLIENT_ID") and is_real_env("ASKNEWS_SECRET"))
         or is_real_env("ASKNEWS_API_KEY")
     )
+    use_paid_models = os.getenv("USE_PAID_MODELS", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
     env_models = os.getenv("FORECAST_MODELS", "").strip()
     if env_models:
         ensemble = tuple(m.strip() for m in env_models.split(",") if m.strip())
     elif has_openrouter:
-        ensemble = DEFAULT_OPENROUTER_ENSEMBLE
+        ensemble = (
+            PAID_OPENROUTER_ENSEMBLE
+            if use_paid_models
+            else DEFAULT_OPENROUTER_FREE_ENSEMBLE
+        )
     else:
         direct_models: list[str] = []
         if has_anthropic:
@@ -75,9 +99,9 @@ def detect_default_config() -> BotConfig:
         if has_openai:
             direct_models.append("openai/gpt-5")
         if has_google:
-            direct_models.append("gemini/gemini-2.5-pro")
+            direct_models.append("gemini/gemini-2.5-flash")
         if not direct_models:
-            ensemble = DEFAULT_OPENROUTER_ENSEMBLE
+            ensemble = DEFAULT_OPENROUTER_FREE_ENSEMBLE
         elif len(direct_models) == 1:
             # Run 3 independent samples of the available model for median stability.
             ensemble = (direct_models[0], direct_models[0], direct_models[0])
@@ -88,7 +112,11 @@ def detect_default_config() -> BotConfig:
     if env_parser:
         parser_model = env_parser
     elif has_openrouter:
-        parser_model = DEFAULT_OPENROUTER_PARSER
+        parser_model = (
+            PAID_OPENROUTER_PARSER
+            if use_paid_models
+            else DEFAULT_OPENROUTER_FREE_PARSER
+        )
     elif has_openai:
         parser_model = "openai/gpt-4o-mini"
     elif has_anthropic:
@@ -96,7 +124,7 @@ def detect_default_config() -> BotConfig:
     elif has_google:
         parser_model = "gemini/gemini-2.5-flash"
     else:
-        parser_model = DEFAULT_OPENROUTER_PARSER
+        parser_model = DEFAULT_OPENROUTER_FREE_PARSER
 
     env_researcher = os.getenv("RESEARCH_MODEL", "").strip()
     if env_researcher:
@@ -105,8 +133,8 @@ def detect_default_config() -> BotConfig:
         )
     elif has_perplexity:
         research_model = "perplexity/sonar-pro"
-    elif has_openrouter:
-        research_model = DEFAULT_OPENROUTER_RESEARCHER
+    elif has_openrouter and use_paid_models:
+        research_model = PAID_OPENROUTER_RESEARCHER
     elif has_openai:
         research_model = "openai/gpt-4o-mini-search-preview"
     else:
@@ -117,5 +145,6 @@ def detect_default_config() -> BotConfig:
         parser_model=parser_model,
         research_model=research_model,
         use_asknews=has_asknews,
+        use_free_news=True,
         use_web_research=research_model is not None,
     )

@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import urllib.parse
 import weakref
+import xml.etree.ElementTree as ET
 
+import requests
 from forecasting_tools import AskNewsSearcher, GeneralLlm, MetaculusQuestion
 
 from bot.config import BotConfig
@@ -69,6 +72,43 @@ async def _fetch_web_llm(question: MetaculusQuestion, model_name: str, timeout: 
         return ""
 
 
+def _parse_google_news_rss(xml_text: str, *, max_items: int = 8) -> str:
+    """Parse Google News RSS XML into a compact bullet list of recent headlines."""
+    root = ET.fromstring(xml_text)
+    lines: list[str] = []
+    for item in root.findall("./channel/item")[:max_items]:
+        title = (item.findtext("title") or "").strip()
+        pub_date = (item.findtext("pubDate") or "").strip()
+        source = (item.findtext("source") or "").strip()
+        if not title:
+            continue
+        meta = " | ".join(part for part in (source, pub_date) if part)
+        lines.append(f"- {title}" + (f" ({meta})" if meta else ""))
+    return "\n".join(lines)
+
+
+def _fetch_free_news_sync(query: str) -> str:
+    encoded = urllib.parse.quote_plus(query[:200])
+    url = f"https://news.google.com/rss/search?q={encoded}&hl=en-US&gl=US&ceid=US:en"
+    resp = requests.get(
+        url,
+        timeout=15,
+        headers={"User-Agent": "metaculus-minibench-bot/0.1"},
+    )
+    resp.raise_for_status()
+    return _parse_google_news_rss(resp.text)
+
+
+async def _fetch_free_news(question: MetaculusQuestion) -> str:
+    try:
+        return await asyncio.to_thread(_fetch_free_news_sync, question.question_text)
+    except Exception as exc:
+        logger.warning(
+            "Free Google News RSS research failed for %s: %s", question.page_url, exc
+        )
+        return ""
+
+
 async def gather_research(
     question: MetaculusQuestion,
     config: BotConfig,
@@ -88,6 +128,11 @@ async def gather_research(
         )
 
     tasks: list[tuple[str, asyncio.Future[str] | asyncio.Task[str]]] = []
+
+    if config.use_free_news:
+        tasks.append(
+            ("Google News RSS Headlines", asyncio.create_task(_fetch_free_news(question)))
+        )
 
     has_asknews = (
         (is_real_env("ASKNEWS_CLIENT_ID") and is_real_env("ASKNEWS_SECRET"))

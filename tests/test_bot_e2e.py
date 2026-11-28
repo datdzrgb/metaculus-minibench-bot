@@ -228,3 +228,55 @@ async def test_reused_conditional_parent_exports_reports_cleanly(tmp_path) -> No
     assert len(reports) == 1
     saved_files = list(tmp_path.glob("*.json"))
     assert len(saved_files) == 1
+
+
+def test_default_config_uses_free_models_and_free_news(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bot.config import detect_default_config
+
+    for var in (
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "ASKNEWS_CLIENT_ID",
+        "ASKNEWS_SECRET",
+        "ASKNEWS_API_KEY",
+        "FORECAST_MODELS",
+        "PARSER_MODEL",
+        "RESEARCH_MODEL",
+        "USE_PAID_MODELS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+
+    cfg = detect_default_config()
+    assert all(m.endswith(":free") for m in cfg.ensemble_models)
+    assert cfg.parser_model.endswith(":free")
+    assert cfg.research_model is None
+    assert cfg.use_free_news is True
+    assert cfg.use_asknews is False
+    assert cfg.active_research_sources() == ["google_news_rss"]
+
+
+def test_parse_google_news_rss_extracts_headlines() -> None:
+    from bot.research import _parse_google_news_rss
+
+    sample_rss = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Fed holds rates steady</title>
+        <pubDate>Sat, 28 Nov 2026 12:00:00 GMT</pubDate>
+        <source>Reuters</source>
+      </item>
+      <item>
+        <title>Treasury yields edge lower</title>
+        <pubDate>Sat, 28 Nov 2026 11:00:00 GMT</pubDate>
+        <source>Bloomberg</source>
+      </item>
+    </channel></rss>"""
+    parsed = _parse_google_news_rss(sample_rss, max_items=5)
+    assert "Fed holds rates steady (Reuters | Sat, 28 Nov 2026 12:00:00 GMT)" in parsed
+    assert "Treasury yields edge lower (Bloomberg | Sat, 28 Nov 2026 11:00:00 GMT)" in parsed
