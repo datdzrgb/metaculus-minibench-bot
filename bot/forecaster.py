@@ -539,14 +539,8 @@ class MiniBenchEnsembleBot(ForecastBot):
                 reused_value: PredictionTypes | None = None
                 if isinstance(previous_forecast, BinaryPrediction):
                     reused_value = float(previous_forecast.prediction_in_decimal)
-                elif isinstance(previous_forecast, NumericDistribution) and isinstance(
-                    question, (NumericQuestion, DateQuestion)
-                ):
-                    reused_value = NumericDistribution.from_question(
-                        previous_forecast.declared_percentiles,
-                        question,
-                        standardize_cdf=True,
-                    )
+                elif isinstance(previous_forecast, NumericDistribution):
+                    reused_value = previous_forecast
                 elif isinstance(previous_forecast, PredictedOptionList):
                     reused_value = previous_forecast
 
