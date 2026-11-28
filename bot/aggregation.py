@@ -28,6 +28,16 @@ _OPEN_LOWER_MIN = 0.001
 _OPEN_UPPER_MAX = 0.999
 
 
+class ExactCdfNumericDistribution(NumericDistribution):
+    """NumericDistribution backed by an already-validated full-grid CDF."""
+
+    def get_cdf(self) -> list[Percentile]:
+        expected_len = self.cdf_size or 201
+        if len(self.declared_percentiles) == expected_len:
+            return list(self.declared_percentiles)
+        return super().get_cdf()
+
+
 def aggregate_binary(
     predictions: Sequence[float],
     *,
@@ -353,34 +363,36 @@ def aggregate_numeric(
         open_upper=question.open_upper_bound,
     )
 
-    # Preserve the full aggregated grid resolution so narrow distributions
-    # concentrated between coarse sample points do not lose probability mass.
-    # Exclude exact 0.0 / 1.0 endpoints on closed bounds (from_question adds them)
-    # and ensure strictly increasing percentile and value.
-    sampled_percentiles: list[Percentile] = []
-    for x_val, p_val in zip(grid, valid_cdf, strict=True):
-        x_f = float(x_val)
-        p_f = float(p_val)
-        if p_f <= 0.0 or p_f >= 1.0:
-            continue
-        if sampled_percentiles:
-            if p_f <= sampled_percentiles[-1].percentile:
-                continue
-            if x_f <= sampled_percentiles[-1].value:
-                continue
-        sampled_percentiles.append(Percentile(value=x_f, percentile=p_f))
-
-    if len(sampled_percentiles) < 2:
-        # Fallback to interior points if distribution was ultra-narrow.
-        mid = len(grid) // 2
-        sampled_percentiles = [
-            Percentile(value=float(grid[max(1, mid - 1)]), percentile=0.25),
-            Percentile(value=float(grid[mid]), percentile=0.50),
-            Percentile(value=float(grid[min(len(grid) - 2, mid + 1)]), percentile=0.75),
-        ]
-
-    return NumericDistribution.from_question(
-        sampled_percentiles,
-        question,
-        standardize_cdf=True,
+    # Return an exact full-grid NumericDistribution so forecasting-tools does not
+    # shift near-bound percentiles inward on closed bounds when building get_cdf().
+    full_cdf_percentiles = [
+        Percentile(value=float(x_val), percentile=float(p_val))
+        for x_val, p_val in zip(grid, valid_cdf, strict=True)
+    ]
+    is_date = isinstance(question, DateQuestion)
+    lower_bound_float = (
+        float(question.lower_bound.timestamp())
+        if is_date
+        else float(question.lower_bound)
+    )
+    upper_bound_float = (
+        float(question.upper_bound.timestamp())
+        if is_date
+        else float(question.upper_bound)
+    )
+    zero_point_val = (
+        float(question.zero_point.timestamp())
+        if (is_date and question.zero_point is not None)
+        else question.zero_point
+    )
+    return ExactCdfNumericDistribution(
+        declared_percentiles=full_cdf_percentiles,
+        open_upper_bound=question.open_upper_bound,
+        open_lower_bound=question.open_lower_bound,
+        upper_bound=upper_bound_float,
+        lower_bound=lower_bound_float,
+        zero_point=zero_point_val,
+        cdf_size=question.cdf_size,
+        standardize_cdf=False,
+        is_date=is_date,
     )

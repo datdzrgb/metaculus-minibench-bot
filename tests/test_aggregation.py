@@ -315,3 +315,31 @@ def test_build_pchip_preserves_mass_when_all_percentiles_at_closed_bound() -> No
         q,
     )
     assert lower_cdf[25].percentile > 0.75
+
+
+def test_aggregate_numeric_preserves_closed_bound_near_edge_mass() -> None:
+    q = NumericQuestion(
+        question_text="Closed bound near-edge mass",
+        page_url="https://example.com/q8",
+        api_json={},
+        lower_bound=0.0,
+        upper_bound=100.0,
+        open_lower_bound=False,
+        open_upper_bound=False,
+        cdf_size=201,
+    )
+    # Forecast concentrated near lower bound (x=0.5 is grid[1], inside SDK's 1% buffer)
+    edge_dist = NumericDistribution.from_question(
+        [
+            Percentile(percentile=0.15, value=0.5),
+            Percentile(percentile=0.50, value=2.0),
+            Percentile(percentile=0.90, value=10.0),
+        ],
+        q,
+        standardize_cdf=False,
+    )
+    agg = aggregate_numeric([edge_dist, edge_dist, edge_dist], q)
+    _check_cdf_valid(agg, open_lower=False, open_upper=False, expected_len=201)
+    cdf = agg.get_cdf()
+    # grid[1] (x=0.5) should keep ~0.15 mass rather than being halved by SDK buffer clamping
+    assert cdf[1].percentile == pytest.approx(0.15, abs=0.02)
