@@ -190,3 +190,33 @@ def test_build_pchip_handles_duplicate_x_values() -> None:
     assert np.all(np.diff(ys) > 0)
     assert ys[0] == pytest.approx(0.0)
     assert ys[-1] == pytest.approx(1.0)
+
+
+def test_build_pchip_handles_duplicate_closed_bound_percentiles() -> None:
+    q = NumericQuestion(
+        question_text="Test duplicate closed bounds",
+        page_url="https://example.com/q5",
+        api_json={},
+        lower_bound=0.0,
+        upper_bound=100.0,
+        open_lower_bound=False,
+        open_upper_bound=False,
+        cdf_size=51,
+    )
+    # Multiple percentiles pinned at closed lower and upper bounds
+    cdf = build_pchip_cdf_percentiles(
+        [
+            Percentile(percentile=0.05, value=0.0),
+            Percentile(percentile=0.10, value=0.0),
+            Percentile(percentile=0.50, value=50.0),
+            Percentile(percentile=0.80, value=100.0),
+            Percentile(percentile=0.90, value=100.0),
+            Percentile(percentile=0.95, value=100.0),
+        ],
+        q,
+    )
+    ys = np.array([p.percentile for p in cdf])
+    assert len(ys) == 51
+    assert np.all(np.diff(ys) > 0)
+    assert ys[0] == pytest.approx(0.0)
+    assert ys[-1] == pytest.approx(1.0)

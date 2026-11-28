@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Sequence
 
 import numpy as np
@@ -14,6 +15,8 @@ from forecasting_tools import (
     PredictedOptionList,
 )
 from scipy.interpolate import PchipInterpolator
+
+logger = logging.getLogger(__name__)
 
 # Metaculus CDF constraints:
 # - Strictly increasing inside the domain (min step >= 5e-5; we use 1e-4 safety margin)
@@ -173,57 +176,71 @@ def build_pchip_cdf_percentiles(
     if not declared_percentiles:
         raise ValueError("declared_percentiles cannot be empty")
 
-    # Sort by percentile, deduplicate values to guarantee strict x-monotonicity.
+    # Sort by percentile and filter out boundary/out-of-range knots on closed bounds
+    # so closed anchors (lower, 0.0) / (upper, 1.0) never collide with member knots.
     sorted_p = sorted(declared_percentiles, key=lambda p: p.percentile)
-    xs = [float(p.value) for p in sorted_p]
-    ys = [float(p.percentile) for p in sorted_p]
 
     grid = _question_grid(question)
     lower = float(grid[0])
     upper = float(grid[-1])
     span = max(upper - lower, 1e-9)
+    eps = span * 1e-7
+
+    raw_pairs: list[tuple[float, float]] = []
+    for p in sorted_p:
+        x = float(p.value)
+        y = float(p.percentile)
+        if not question.open_lower_bound and x <= lower:
+            continue
+        if not question.open_upper_bound and x >= upper:
+            continue
+        raw_pairs.append((x, y))
 
     # Ensure strictly increasing x values for PchipInterpolator.
     dedup_x: list[float] = []
     dedup_y: list[float] = []
-    eps = span * 1e-7
-    for x, y in zip(xs, ys, strict=True):
+    for x, y in raw_pairs:
         if dedup_x and x <= dedup_x[-1]:
             x = dedup_x[-1] + eps
         dedup_x.append(x)
         dedup_y.append(y)
 
+    # If nudging duplicates pushed any knot onto/past a closed upper bound,
+    # compress the interior knots strictly inside (lower, upper).
+    if dedup_x and not question.open_upper_bound and dedup_x[-1] >= upper:
+        min_x = max(dedup_x[0], lower + eps) if not question.open_lower_bound else dedup_x[0]
+        max_x = upper - eps
+        if min_x >= max_x:
+            min_x = lower + eps
+        dedup_x = [float(v) for v in np.linspace(min_x, max_x, len(dedup_x))]
+
+    if not dedup_x:
+        dedup_x = [0.5 * (lower + upper)]
+        dedup_y = [0.5]
+
     # Add anchor points outside/at bounds so PCHIP behaves smoothly at the tails.
     if not question.open_lower_bound:
-        if dedup_x[0] > lower:
-            dedup_x.insert(0, lower)
-            dedup_y.insert(0, 0.0)
-        else:
-            dedup_x[0] = lower
-            dedup_y[0] = 0.0
-    else:
-        if dedup_x[0] > lower:
-            left_anchor = lower - span * 0.25
-            dedup_x.insert(0, left_anchor)
-            dedup_y.insert(0, max(0.0005, dedup_y[0] * 0.1))
+        dedup_x.insert(0, lower)
+        dedup_y.insert(0, 0.0)
+    elif dedup_x[0] > lower:
+        left_anchor = lower - span * 0.25
+        dedup_x.insert(0, left_anchor)
+        dedup_y.insert(0, max(0.0005, dedup_y[0] * 0.1))
 
     if not question.open_upper_bound:
-        if dedup_x[-1] < upper:
-            dedup_x.append(upper)
-            dedup_y.append(1.0)
-        else:
-            dedup_x[-1] = upper
-            dedup_y[-1] = 1.0
-    else:
-        if dedup_x[-1] < upper:
-            right_anchor = upper + span * 0.25
-            dedup_x.append(right_anchor)
-            dedup_y.append(min(0.9995, 1.0 - (1.0 - dedup_y[-1]) * 0.1))
+        dedup_x.append(upper)
+        dedup_y.append(1.0)
+    elif dedup_x[-1] < upper:
+        right_anchor = upper + span * 0.25
+        dedup_x.append(right_anchor)
+        dedup_y.append(min(0.9995, 1.0 - (1.0 - dedup_y[-1]) * 0.1))
 
-    # Enforce monotonic y before fitting PCHIP.
+    # Enforce monotonic y before fitting PCHIP without exceeding 1.0.
     for i in range(1, len(dedup_y)):
         if dedup_y[i] <= dedup_y[i - 1]:
             dedup_y[i] = min(0.9999, dedup_y[i - 1] + 1e-4)
+    if not question.open_upper_bound:
+        dedup_y[-1] = 1.0
 
     interpolator = PchipInterpolator(
         np.array(dedup_x, dtype=float),
@@ -258,9 +275,17 @@ def aggregate_numeric(
     member_cdfs: list[np.ndarray] = []
     grid = _question_grid(question)
 
+    last_exc: Exception | None = None
     for pred in predictions:
-        smoothed = build_pchip_cdf_percentiles(pred.declared_percentiles, question)
-        member_cdfs.append(np.array([p.percentile for p in smoothed], dtype=float))
+        try:
+            smoothed = build_pchip_cdf_percentiles(pred.declared_percentiles, question)
+            member_cdfs.append(np.array([p.percentile for p in smoothed], dtype=float))
+        except Exception as exc:
+            logger.warning("Skipping malformed numeric ensemble member: %s", exc)
+            last_exc = exc
+
+    if not member_cdfs:
+        raise ValueError("All numeric ensemble members failed to smooth") from last_exc
 
     median_cdf = np.median(np.vstack(member_cdfs), axis=0)
     valid_cdf = _enforce_metaculus_cdf_constraints(
