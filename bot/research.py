@@ -1,0 +1,100 @@
+"""Parallel multi-source research pipeline with graceful degradation."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from forecasting_tools import AskNewsSearcher, GeneralLlm, MetaculusQuestion
+
+from bot.config import BotConfig
+from bot.helpers import is_real_env
+from bot.prompts import build_web_research_prompt
+
+logger = logging.getLogger(__name__)
+
+
+async def _fetch_asknews(question: MetaculusQuestion) -> str:
+    try:
+        searcher = AskNewsSearcher()
+        result = await searcher.get_formatted_news_async(question.question_text)
+        return result.strip() if result else ""
+    except Exception as exc:
+        logger.warning("AskNews research failed for %s: %s", question.page_url, exc)
+        return ""
+
+
+async def _fetch_web_llm(question: MetaculusQuestion, model_name: str, timeout: int) -> str:
+    try:
+        llm = GeneralLlm(
+            model=model_name,
+            temperature=0.1,
+            timeout=timeout,
+            allowed_tries=2,
+        )
+        prompt = build_web_research_prompt(question)
+        result = await llm.invoke(prompt)
+        return result.strip() if result else ""
+    except Exception as exc:
+        logger.warning(
+            "Web research (%s) failed for %s: %s", model_name, question.page_url, exc
+        )
+        return ""
+
+
+async def gather_research(
+    question: MetaculusQuestion,
+    config: BotConfig,
+    *,
+    mock_mode: bool = False,
+) -> str:
+    """
+    Gather research in parallel from all configured sources (AskNews + web-search LLM).
+    Failures in individual sources are logged and isolated so forecasting still proceeds.
+    """
+    if mock_mode:
+        return (
+            "### Mock Research Briefing\n"
+            f"- Question: {question.question_text}\n"
+            "- Historical base rate and current status quo considered.\n"
+            "- No unexpected resolution triggers observed as of today."
+        )
+
+    tasks: list[tuple[str, asyncio.Future[str] | asyncio.Task[str]]] = []
+
+    has_asknews = (
+        (is_real_env("ASKNEWS_CLIENT_ID") and is_real_env("ASKNEWS_SECRET"))
+        or is_real_env("ASKNEWS_API_KEY")
+    )
+    if config.use_asknews and has_asknews:
+        tasks.append(("AskNews Briefing", asyncio.create_task(_fetch_asknews(question))))
+
+    if config.use_web_research and config.research_model:
+        tasks.append(
+            (
+                f"Web Research ({config.research_model})",
+                asyncio.create_task(
+                    _fetch_web_llm(
+                        question, config.research_model, config.timeout_seconds
+                    )
+                ),
+            )
+        )
+
+    if not tasks:
+        return "No external search provider configured; forecasting from question context and model knowledge."
+
+    results = await asyncio.gather(*(t for _, t in tasks), return_exceptions=True)
+
+    sections: list[str] = []
+    for (label, _), res in zip(tasks, results, strict=True):
+        if isinstance(res, BaseException):
+            logger.warning("Research source %s raised: %s", label, res)
+            continue
+        if res:
+            sections.append(f"### {label}\n{res}")
+
+    if not sections:
+        return "External research returned no results; forecasting from question context and model knowledge."
+
+    return "\n\n---\n\n".join(sections)
